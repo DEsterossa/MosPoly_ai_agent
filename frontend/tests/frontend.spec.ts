@@ -2,15 +2,62 @@ import { expect, test, type Page } from "@playwright/test";
 import { documentType, file, id, stubApi } from "./fixtures";
 
 async function openUpload(page: Page) {
-  await page.goto("/");
+  await page.goto("/check");
   await page.getByRole("combobox", { name: "Тип договора" }).click();
   await page.getByRole("option", { name: "Трудовой договор", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Загрузите договор" })).toBeVisible();
 }
 
-test("на одном экране выбор типа открывает загрузку, а недоступные типы отключены", async ({ page }) => {
+test("лендинг доступен гостю и ведёт через вход в каталог личного кабинета", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const state = await stubApi(page, { signedIn: false });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Проверьте договор перед подписанием" })).toBeVisible();
+  await expect(page.getByText("Пример отчёта")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Основная навигация" })).toHaveCount(0);
+  expect(state.sessionRequests).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  await page.getByRole("link", { name: "Личный кабинет" }).click();
+  await expect(page).toHaveURL("/login");
+  await page.getByLabel("Электронная почта").fill("qa@example.test");
+  await page.getByLabel("Пароль").fill("local-test-password");
+  await page.getByRole("button", { name: "Войти" }).click();
+
+  await expect(page).toHaveURL("/check");
+  await expect(page.getByRole("region", { name: "Каталог договоров" })).toBeVisible();
+  await page.getByRole("button", { name: "Выйти" }).click();
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("link", { name: "Личный кабинет" })).toBeVisible();
+  await page.getByRole("link", { name: "Личный кабинет" }).click();
+  await expect(page).toHaveURL("/login");
+});
+
+test("с действующей сессией кнопка с лендинга открывает проверку сразу", async ({ page }) => {
   await stubApi(page);
   await page.goto("/");
+  await page.getByRole("link", { name: "Начать проверку" }).click();
+  await expect(page).toHaveURL("/check");
+  await expect(page.getByRole("heading", { name: "Проверка договора", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Проверка договоров" })).toHaveAttribute("aria-current", "page");
+});
+
+test("каталог можно открыть, если все типы ещё в разработке", async ({ page }) => {
+  await stubApi(page, { documentTypes: [{ ...documentType, is_enabled: false }] });
+  await page.goto("/check");
+  const types = page.getByRole("combobox", { name: "Тип договора" });
+  await types.click();
+  const unavailable = page.getByRole("option", { name: "Трудовой договор В разработке" });
+  await expect(unavailable).toBeDisabled();
+  await unavailable.dispatchEvent("click");
+  await expect(types).toContainText("Выберите тип договора");
+  await expect(page.getByRole("button", { name: "Выбрать файл" })).toBeDisabled();
+  await expect(page.getByText("Проверка для этих типов ещё в разработке.")).toBeVisible();
+});
+
+test("на одном экране выбор типа открывает загрузку, а недоступные типы отключены", async ({ page }) => {
+  await stubApi(page);
+  await page.goto("/check");
   const picker = page.getByRole("button", { name: "Выбрать файл" });
   const types = page.getByRole("combobox", { name: "Тип договора" });
   await expect(types).toBeEnabled();
@@ -19,11 +66,13 @@ test("на одном экране выбор типа открывает заг
   const disabledType = page.getByRole("option", { name: /NDA/ });
   await expect(disabledType).toBeDisabled();
   await expect(disabledType).toContainText("В разработке");
+  await disabledType.dispatchEvent("click");
+  await expect(picker).toBeDisabled();
   await page.getByRole("option", { name: "Трудовой договор", exact: true }).click();
   await expect(picker).toBeEnabled();
   await expect(types).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByText("Область проверки: Выборочные нормы")).toBeVisible();
-  await expect(page).toHaveURL("/");
+  await expect(page).toHaveURL("/check");
 });
 
 test("смена типа очищает файл, а старая ссылка открывается с выбранным типом", async ({ page }) => {
@@ -54,7 +103,7 @@ test("смена типа очищает файл, а старая ссылка 
 test("меню на узком экране закрывается по клику вне списка", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await stubApi(page);
-  await page.goto("/");
+  await page.goto("/check");
   const types = page.getByRole("combobox", { name: "Тип договора" });
   await types.click();
   const list = page.getByRole("listbox", { name: "Тип договора" });
@@ -189,6 +238,34 @@ test("отчёт можно проверить по тексту, норме и 
     await page.getByRole("button", { name: "Скачать " + format }).click();
     expect((await waiting).suggestedFilename()).toBe("report." + format.toLowerCase());
   }
+});
+
+test("фильтр истории выбирает статус с клавиатуры и сбрасывает страницу", async ({ page }) => {
+  await stubApi(page);
+  await page.goto("/history?status=completed&page=2");
+  const filter = page.getByRole("combobox", { name: "Статус проверки" });
+  await expect(filter).toContainText("Завершена");
+  await filter.press("Enter");
+  const list = page.getByRole("listbox", { name: "Статус проверки" });
+  await expect(list.getByRole("option", { name: "Завершена" })).toHaveAttribute("aria-selected", "true");
+  await filter.press("ArrowDown");
+  const applying = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === "/api/v1/analyses" &&
+      url.searchParams.get("status") === "failed" && url.searchParams.get("page") === "1";
+  });
+  await filter.press("Enter");
+  await applying;
+  await expect(page).toHaveURL("/history?status=failed");
+  await expect(filter).toContainText("Ошибка");
+  await expect(list).toBeHidden();
+
+  await filter.click();
+  await list.getByRole("option", { name: "Все статусы" }).click();
+  await expect(page).toHaveURL("/history");
+  await expect(filter).toContainText("Все статусы");
+  await filter.click();
+  await expect(list.getByRole("option", { name: "Все статусы" })).toHaveAttribute("aria-selected", "true");
 });
 
 test("история показывает пометки и открывает результат по номеру", async ({ page }) => {
