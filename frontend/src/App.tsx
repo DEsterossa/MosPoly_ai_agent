@@ -4,7 +4,7 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, usePa
 import { api, ApiError, downloadReport, json, login, logout, type components } from "./api/client";
 import { ErrorMessage } from "./ErrorMessage";
 import { AnalysisStatus } from "./AnalysisStatus";
-import { ContractTypeSelect } from "./ContractTypeSelect";
+import { SelectField } from "./SelectField";
 import { RegulationEvidence, RunEvidence } from "./ReportEvidence";
 import { History } from "./History";
 import { Landing } from "./Landing";
@@ -65,7 +65,10 @@ function NewAnalysis({ initialTypeId = "" }: { initialTypeId?: string }) {
   const [validation, setValidation] = useState("");
   const [attempt, setAttempt] = useState<{ key: string; documentId: string | null }>();
   const type = types.data?.find(item => item.id === selectedTypeId && item.is_enabled);
-  const typeCount = types.data?.length ?? 0;
+  const typeOptions = types.data?.map(item => ({
+    value: item.id, label: item.title, disabled: !item.is_enabled, disabledLabel: "В разработке",
+  })) ?? [];
+  const typeCount = typeOptions.length;
   const availableCount = types.data?.filter(item => item.is_enabled).length ?? 0;
   const formats = type?.allowed_extensions.map(value => value.replace(/^\./, "").toLowerCase()) ?? [];
   const mutation = useMutation({
@@ -123,7 +126,8 @@ function NewAnalysis({ initialTypeId = "" }: { initialTypeId?: string }) {
         <form onSubmit={submit}>
           <section className="contract-catalog" aria-labelledby="catalog-heading">
             <h2 id="catalog-heading">Каталог договоров</h2>
-            <ContractTypeSelect options={types.data} value={type?.id}
+            <SelectField label="Тип договора" icon={<Icon name="documents" size={18} />}
+              placeholder="Выберите тип договора" options={typeOptions} value={type?.id}
               onChange={selectType} disabled={!typeCount || mutation.isPending} />
             {types.isPending && <Busy>Загружаем типы договоров…</Busy>}
             <ErrorMessage error={types.error} />

@@ -1,13 +1,19 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import type { components } from "./api/client";
-import { Icon } from "./ui";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-type ContractType = components["schemas"]["DocumentTypeOut"];
+type SelectOption = {
+  value: string;
+  label: string;
+  disabled?: boolean;
+  disabledLabel?: string;
+};
 
-export function ContractTypeSelect({ options = [], value, onChange, disabled }: {
-  options?: ContractType[];
+export function SelectField({ label, icon, placeholder, options, value, onChange, disabled }: {
+  label: string;
+  icon: ReactNode;
+  placeholder?: string;
+  options: readonly SelectOption[];
   value?: string;
-  onChange: (id: string) => void;
+  onChange: (value: string) => void;
   disabled?: boolean;
 }) {
   const id = useId();
@@ -16,12 +22,13 @@ export function ContractTypeSelect({ options = [], value, onChange, disabled }: 
   const search = useRef({ text: "", time: 0 });
   const [open, setOpen] = useState(false);
   const [above, setAbove] = useState(false);
-  const [activeId, setActiveId] = useState<string>();
-  const enabled = options.filter(option => option.is_enabled);
-  const selected = enabled.find(option => option.id === value);
-  const activeIndex = enabled.findIndex(option => option.id === activeId);
+  const [activeValue, setActiveValue] = useState<string>();
+  const enabled = options.filter(option => !option.disabled);
+  const selected = enabled.find(option => option.value === value);
+  const activeIndex = enabled.findIndex(option => option.value === activeValue);
   const expanded = open && !disabled;
-  const optionId = (option: string) => `${id}-option-${option}`;
+  const optionId = (optionValue: string) => `${id}-option-${encodeURIComponent(optionValue)}`;
+  const activeOptionId = activeIndex >= 0 ? optionId(enabled[activeIndex].value) : undefined;
 
   useEffect(() => {
     if (!expanded) return;
@@ -33,10 +40,10 @@ export function ContractTypeSelect({ options = [], value, onChange, disabled }: 
   }, [expanded]);
 
   useEffect(() => {
-    if (expanded && activeId) {
-      document.getElementById(`${id}-option-${activeId}`)?.scrollIntoView({ block: "nearest" });
+    if (expanded && activeOptionId) {
+      document.getElementById(activeOptionId)?.scrollIntoView({ block: "nearest" });
     }
-  }, [expanded, activeId, id]);
+  }, [expanded, activeOptionId]);
 
   function show(option = selected ?? enabled[0]) {
     const rect = trigger.current?.getBoundingClientRect();
@@ -45,13 +52,13 @@ export function ContractTypeSelect({ options = [], value, onChange, disabled }: 
       setAbove(spaceBelow < 240 && rect.top > spaceBelow);
     }
     search.current = { text: "", time: 0 };
-    setActiveId(option?.id);
+    setActiveValue(option?.value);
     setOpen(true);
   }
 
-  function choose(option?: ContractType) {
-    if (!option?.is_enabled) return;
-    if (option.id !== selected?.id) onChange(option.id);
+  function choose(option?: SelectOption) {
+    if (!option || option.disabled) return;
+    if (option.value !== selected?.value) onChange(option.value);
     setOpen(false);
   }
 
@@ -70,14 +77,14 @@ export function ContractTypeSelect({ options = [], value, onChange, disabled }: 
         const nextIndex = activeIndex < 0
           ? (down ? 0 : enabled.length - 1)
           : Math.min(enabled.length - 1, Math.max(0, activeIndex + (down ? 1 : -1)));
-        setActiveId(enabled[nextIndex]?.id);
+        setActiveValue(enabled[nextIndex]?.value);
         return;
       }
       case "Home":
       case "End": {
         event.preventDefault();
         const option = event.key === "Home" ? first : last;
-        if (expanded) setActiveId(option?.id);
+        if (expanded) setActiveValue(option?.value);
         else show(option);
         return;
       }
@@ -106,42 +113,42 @@ export function ContractTypeSelect({ options = [], value, onChange, disabled }: 
     const candidates = repeated && expanded
       ? [...enabled.slice(activeIndex + 1), ...enabled.slice(0, activeIndex + 1)]
       : enabled;
-    const match = candidates.find(option => option.title.toLocaleLowerCase("ru").startsWith(repeated ? letter : prefix));
+    const match = candidates.find(option => option.label.toLocaleLowerCase("ru").startsWith(repeated ? letter : prefix));
     if (!expanded) show(match);
-    else if (match) setActiveId(match.id);
+    else if (match) setActiveValue(match.value);
     search.current = { text: prefix, time: now };
   }
 
-  return <div ref={root} className="contract-select" onBlur={event => {
+  return <div ref={root} className="select-field" onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }}>
-    <label id={`${id}-label`} htmlFor={id}>Тип договора</label>
-    <div className="contract-select-field">
-      <button ref={trigger} id={id} type="button" className="contract-select-trigger" role="combobox"
+    <label id={`${id}-label`} htmlFor={id}>{label}</label>
+    <div className="select-field-control">
+      <button ref={trigger} id={id} type="button" className="select-field-trigger" role="combobox"
         aria-labelledby={`${id}-label`} aria-describedby={`${id}-value`}
         aria-expanded={expanded} aria-controls={`${id}-list`}
-        aria-activedescendant={expanded && activeIndex >= 0 ? optionId(enabled[activeIndex].id) : undefined}
+        aria-activedescendant={expanded ? activeOptionId : undefined}
         disabled={disabled} onKeyDown={onKeyDown} onClick={event => {
           event.currentTarget.focus();
           if (expanded) setOpen(false);
           else show();
         }}>
-        <span className="contract-select-icon"><Icon name="documents" size={18} /></span>
+        <span className="select-field-icon">{icon}</span>
         <span id={`${id}-value`} className={selected ? undefined : "muted"}>
-          {selected?.title ?? "Выберите тип договора"}
+          {selected?.label ?? placeholder}
         </span>
-        <span className="contract-select-chevron" aria-hidden="true" />
+        <span className="select-field-chevron" aria-hidden="true" />
       </button>
       <ul id={`${id}-list`} role="listbox" aria-labelledby={`${id}-label`} hidden={!expanded}
-        className="contract-select-list" data-above={above}>
-        {options.map(option => <li key={option.id} id={optionId(option.id)} role="option"
-          className="contract-select-option" aria-selected={option.id === selected?.id}
-          aria-disabled={!option.is_enabled || undefined} data-active={option.id === activeId}
+        className="select-field-list" data-above={above}>
+        {options.map(option => <li key={option.value} id={optionId(option.value)} role="option"
+          className="select-field-option" aria-selected={option.value === selected?.value}
+          aria-disabled={option.disabled || undefined} data-active={option.value === activeValue}
           onMouseDown={event => event.preventDefault()} onClick={() => choose(option)}>
-          <span>{option.title}</span>
-          {option.is_enabled
-            ? option.id === selected?.id && <span className="contract-select-check" aria-hidden="true" />
-            : <span className="contract-select-status">В разработке</span>}
+          <span>{option.label}</span>
+          {option.disabled && option.disabledLabel &&
+            <span className="select-field-status">{option.disabledLabel}</span>}
+          {option.value === selected?.value && <span className="select-field-check" aria-hidden="true" />}
         </li>)}
       </ul>
     </div>

@@ -3,7 +3,8 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type components } from "./api/client";
 import { ErrorMessage } from "./ErrorMessage";
-import { Busy } from "./ui";
+import { SelectField } from "./SelectField";
+import { Busy, Icon } from "./ui";
 
 type Schemas = components["schemas"];
 const statuses: Record<Schemas["AnalysisStatus"], string> = {
@@ -14,6 +15,10 @@ const statuses: Record<Schemas["AnalysisStatus"], string> = {
   failed: "Ошибка",
   cancelled: "Отменена",
 };
+const statusOptions = [
+  { value: "", label: "Все статусы" },
+  ...Object.entries(statuses).map(([value, label]) => ({ value, label })),
+];
 const pageSize = 20;
 const dateFormat = new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "short" });
 
@@ -63,12 +68,11 @@ export function History() {
       <button className="secondary">Открыть сохранённую проверку</button>
       {invalidId && <p id="invalid-analysis-number" role="alert" className="error">Скопируйте номер целиком из отчёта.</p>}
     </form>
-    <label className="history-filter">Статус проверки
-      <select value={status} onChange={event => setParams(event.target.value ? { status: event.target.value } : {})}>
-        <option value="">Все статусы</option>
-        {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
-    </label>
+    <div className="history-filter">
+      <SelectField label="Статус проверки" icon={<Icon name="history" size={18} />}
+        options={statusOptions} value={status}
+        onChange={next => setParams(next ? { status: next } : {})} />
+    </div>
     {query.isPending && <Busy>Загружаем историю…</Busy>}
     <ErrorMessage error={query.error} />
     {data && <>

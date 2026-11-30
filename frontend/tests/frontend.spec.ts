@@ -240,6 +240,34 @@ test("отчёт можно проверить по тексту, норме и 
   }
 });
 
+test("фильтр истории выбирает статус с клавиатуры и сбрасывает страницу", async ({ page }) => {
+  await stubApi(page);
+  await page.goto("/history?status=completed&page=2");
+  const filter = page.getByRole("combobox", { name: "Статус проверки" });
+  await expect(filter).toContainText("Завершена");
+  await filter.press("Enter");
+  const list = page.getByRole("listbox", { name: "Статус проверки" });
+  await expect(list.getByRole("option", { name: "Завершена" })).toHaveAttribute("aria-selected", "true");
+  await filter.press("ArrowDown");
+  const applying = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === "/api/v1/analyses" &&
+      url.searchParams.get("status") === "failed" && url.searchParams.get("page") === "1";
+  });
+  await filter.press("Enter");
+  await applying;
+  await expect(page).toHaveURL("/history?status=failed");
+  await expect(filter).toContainText("Ошибка");
+  await expect(list).toBeHidden();
+
+  await filter.click();
+  await list.getByRole("option", { name: "Все статусы" }).click();
+  await expect(page).toHaveURL("/history");
+  await expect(filter).toContainText("Все статусы");
+  await filter.click();
+  await expect(list.getByRole("option", { name: "Все статусы" })).toHaveAttribute("aria-selected", "true");
+});
+
 test("история показывает пометки и открывает результат по номеру", async ({ page }) => {
   await stubApi(page, { status: "completed" });
   await page.goto("/history");
