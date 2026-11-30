@@ -47,6 +47,7 @@ export const report: Schemas["AnalysisResult"] = {
 type State = {
   documentTypes: Schemas["DocumentTypeOut"][];
   signedIn: boolean;
+  sessionRequests: number;
   status: Schemas["AnalysisStatus"];
   uploads: number;
   statusRequests: number;
@@ -68,7 +69,7 @@ export async function stubApi(page: Page, options: Partial<State> = {}) {
     documentTypes: [documentType, {
       ...documentType, id: "nda", title: "Соглашение о конфиденциальности (NDA)", is_enabled: false,
     }],
-    signedIn: true, status: "queued", uploads: 0, statusRequests: 0, cancellations: 0, keys: [],
+    signedIn: true, sessionRequests: 0, status: "queued", uploads: 0, statusRequests: 0, cancellations: 0, keys: [],
     ...options,
   };
   await page.route("**/api/v1/**", async route => {
@@ -81,7 +82,12 @@ export async function stubApi(page: Page, options: Partial<State> = {}) {
       state.signedIn = true;
       return success(route, { access_token: "test-access", refresh_token: "test-refresh", expires_in: 60 });
     }
+    if (path === "/auth/me") state.sessionRequests++;
     if (!state.signedIn) return failure(route, 401, "unauthorized");
+    if (path === "/auth/logout") {
+      state.signedIn = false;
+      return route.fulfill({ status: 204 });
+    }
     if (path === "/auth/me") return success(route, {
       id: userId, organization_id: orgId, email: "qa@example.test", full_name: "Тестовый пользователь",
       permissions: [], is_active: true, role: "user",

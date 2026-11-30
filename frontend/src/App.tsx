@@ -7,6 +7,7 @@ import { AnalysisStatus } from "./AnalysisStatus";
 import { ContractTypeSelect } from "./ContractTypeSelect";
 import { RegulationEvidence, RunEvidence } from "./ReportEvidence";
 import { History } from "./History";
+import { Landing } from "./Landing";
 import { Regulations } from "./Regulations";
 import { Users } from "./Users";
 import { Busy, FilePicker, Icon, fileExtension } from "./ui";
@@ -32,7 +33,7 @@ function goToElement(element: HTMLElement | null) {
 function Login({ onLogin }: { onLogin: () => Promise<void> }) {
   const navigate = useNavigate();
   const { state } = useLocation();
-  const from = typeof state?.from === "string" && /^\/(?![\\/])/.test(state.from) ? state.from : "/";
+  const from = typeof state?.from === "string" && /^\/(?![\\/])/.test(state.from) ? state.from : "/check";
   const mutation = useMutation({
     mutationFn: ({ email, password }: { email: string; password: string }) => login(email, password),
     onSuccess: async () => { await onLogin(); navigate(from, { replace: true }); },
@@ -64,7 +65,8 @@ function NewAnalysis({ initialTypeId = "" }: { initialTypeId?: string }) {
   const [validation, setValidation] = useState("");
   const [attempt, setAttempt] = useState<{ key: string; documentId: string | null }>();
   const type = types.data?.find(item => item.id === selectedTypeId && item.is_enabled);
-  const hasAvailableTypes = types.data?.some(item => item.is_enabled);
+  const typeCount = types.data?.length ?? 0;
+  const availableCount = types.data?.filter(item => item.is_enabled).length ?? 0;
   const formats = type?.allowed_extensions.map(value => value.replace(/^\./, "").toLowerCase()) ?? [];
   const mutation = useMutation({
     mutationFn: async ({ document, documentType, current }: {
@@ -119,18 +121,25 @@ function NewAnalysis({ initialTypeId = "" }: { initialTypeId?: string }) {
     <div className="workspace">
       <section className="panel">
         <form onSubmit={submit}>
-          <ContractTypeSelect options={types.data} value={type?.id}
-            onChange={selectType} disabled={!hasAvailableTypes || mutation.isPending} />
-          {types.isPending && <Busy>Загружаем типы договоров…</Busy>}
-          <ErrorMessage error={types.error} />
-          {types.isError && <div className="actions">
-            <button type="button" className="secondary" disabled={types.isFetching}
-              onClick={() => void types.refetch()}>Повторить загрузку списка</button>
-          </div>}
-          {types.data && !hasAvailableTypes && <p className="muted">Сейчас нет доступных типов для проверки.</p>}
-          {types.data && hasAvailableTypes && selectedTypeId && !type &&
-            <p role="alert" className="error">Этот тип пока недоступен. Выберите другой из списка.</p>}
-          {type && <p className="type-description muted">{type.description}</p>}
+          <section className="contract-catalog" aria-labelledby="catalog-heading">
+            <h2 id="catalog-heading">Каталог договоров</h2>
+            <ContractTypeSelect options={types.data} value={type?.id}
+              onChange={selectType} disabled={!typeCount || mutation.isPending} />
+            {types.isPending && <Busy>Загружаем типы договоров…</Busy>}
+            <ErrorMessage error={types.error} />
+            {types.isError && <div className="actions">
+              <button type="button" className="secondary" disabled={types.isFetching}
+                onClick={() => void types.refetch()}>Повторить загрузку списка</button>
+            </div>}
+            {types.data && !typeCount && <p className="muted">Типы договоров пока не настроены.</p>}
+            {typeCount > 0 && availableCount === 0 &&
+              <p className="muted">Проверка для этих типов ещё в разработке.</p>}
+            {availableCount > 0 && availableCount < typeCount &&
+              <p className="muted catalog-availability">Доступно для проверки: {availableCount} из {typeCount}</p>}
+            {availableCount > 0 && selectedTypeId && !type &&
+              <p role="alert" className="error">Этот тип пока недоступен. Выберите другой из списка.</p>}
+            {type && <p className="muted">{type.description}</p>}
+          </section>
           <section aria-labelledby="upload-heading">
             <h2 id="upload-heading">Загрузите договор</h2>
             <FilePicker file={file} onChange={choose} disabled={!type || mutation.isPending}
@@ -287,48 +296,57 @@ function ReportPanel({ id }: { id: string }) {
 export function App() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  useEffect(() => { document.getElementById("main-content")?.focus({ preventScroll: true }); }, [pathname]);
+  const isLanding = pathname === "/";
+  useEffect(() => {
+    document.getElementById("main-content")?.focus({ preventScroll: true });
+    if (!window.location.hash) window.scrollTo(0, 0);
+  }, [pathname]);
   const cache = useQueryClient();
-  const user = useQuery({ queryKey: ["session"], queryFn: () => api<Schemas["MeOut"]>("/auth/me") });
+  const user = useQuery({
+    queryKey: ["session"], queryFn: () => api<Schemas["MeOut"]>("/auth/me"), enabled: !isLanding,
+  });
   const canManageUsers = user.data?.permissions?.includes("users:manage");
   const canManageRegulations = user.data?.permissions?.includes("regulations:manage");
   const leaving = useMutation({
     mutationFn: logout,
-    onSuccess: () => { cache.clear(); navigate("/login", { replace: true }); },
+    onSuccess: () => { cache.clear(); navigate("/", { replace: true }); },
   });
   const loginScreen = <Login onLogin={async () => { await cache.invalidateQueries({ queryKey: ["session"] }); }} />;
   const protectedView = user.isPending ? <Busy>Проверяем сессию…</Busy>
     : user.error ? <ErrorMessage error={user.error} />
     : <Routes>
-        <Route path="/" element={<NewAnalysis />} />
+        <Route path="/check" element={<NewAnalysis />} />
         <Route path="/check/:typeId" element={<CheckRoute />} />
         <Route path="/history" element={<History />} />
         {canManageUsers && user.data && <Route path="/users" element={<Users current={user.data} />} />}
         {canManageRegulations && <Route path="/regulations" element={<Regulations />} />}
         <Route path="/analyses/:id" element={<AnalysisStatus />} />
         <Route path="/analyses/:id/report" element={<Report />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<Navigate to="/check" replace />} />
       </Routes>;
-  const showMenu = Boolean(user.data && pathname !== "/login");
+  const showMenu = Boolean(user.data && !isLanding && pathname !== "/login");
   return <>
     <a className="skip-link" href="#main-content">Перейти к содержимому</a>
-    <header className="portal-header">
-      <div className="topbar">
+    <header className={isLanding ? "landing-header" : "portal-header"}>
+      <div className={isLanding ? "landing-topbar" : "topbar"}>
         <div className="brand">
           <Link to="/" aria-label="ViWork — главная"><img src={logo} alt="ViWork" width={126} height={28} /></Link>
           <span>{productName}</span>
         </div>
+        {isLanding && <Link className="landing-account" to="/check">Личный кабинет</Link>}
         {showMenu && <div className="actions">
           <span className="muted account-name">{user.data?.full_name}</span>
           <button className="secondary" disabled={leaving.isPending} onClick={() => leaving.mutate()}>Выйти</button>
         </div>}
       </div>
     </header>
-    <div className={showMenu ? "portal-layout with-menu" : "portal-layout"}>
+    {isLanding ? <div className="landing-page">
+      <main id="main-content" tabIndex={-1}><Landing /></main>
+    </div> : <div className={showMenu ? "portal-layout with-menu" : "portal-layout"}>
       {showMenu && <aside className="sidebar">
         <p className="eyebrow">Документы</p>
         <nav aria-label="Основная навигация">
-          <NavLink to="/" end className="nav-item" data-section-active={/^\/(analyses|check)\//.test(pathname) || undefined}>
+          <NavLink to="/check" className="nav-item" data-section-active={pathname.startsWith("/analyses/") || undefined}>
             <Icon name="documents" />Проверка договоров
           </NavLink>
           <NavLink to="/history" className="nav-item"><Icon name="history" />История проверок</NavLink>
@@ -342,6 +360,6 @@ export function App() {
           <Route path="/*" element={protectedView} />
         </Routes>
       </main>
-    </div>
+    </div>}
   </>;
 }
